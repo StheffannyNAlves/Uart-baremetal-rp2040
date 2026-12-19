@@ -1,276 +1,281 @@
 # RP2040 Bare-Metal Hardware Validation Lab
 
-![Status](https://img.shields.io/badge/Status-Concluído-brightgreen)
+<p align="left">
+  <strong>English</strong> · <a href="./README.pt-BR.md">Português (BR)</a>
+</p>
+
+![Status](https://img.shields.io/badge/Status-Completed-brightgreen)
 ![Platform](https://img.shields.io/badge/Platform-RP2040-c51a4a?logo=raspberry-pi)
 ![Language](https://img.shields.io/badge/Language-C%20%2B%20Assembly-00599C?logo=c)
+![License](https://img.shields.io/badge/License-MIT-blue)
+[![Build](https://github.com/StheffannyNAlves/Uart-baremetal-rp2040/actions/workflows/build.yml/badge.svg)](https://github.com/StheffannyNAlves/Uart-baremetal-rp2040/actions/workflows/build.yml)
 
-> Baseline técnica em bare-metal no RP2040, desenvolvida sem Pico SDK, como etapa preparatória para uma sonda de aquisição via SWD baseada em RP2040. [P1 SWD Forensic Extractor](https://github.com/StheffannyNAlves/swd-forensic-extractor).
-
----
-
-## Por que este repositório existe
-
-Este repositório documenta a Fase 0 de um projeto maior: o desenvolvimento de uma ferramenta baseada em Raspberry Pi Pico para se comunicar com outro RP2040 via SWD, controlar sua execução e realizar a aquisição de firmware de forma controlada e documentada.
-
-Antes de implementar essa sonda, era necessário validar a base técnica que sustenta esse objetivo. Isso significava operar o RP2040 em bare-metal, sem bibliotecas intermediárias, com controle explícito sobre boot, memória, runtime, clocks, GPIO e UART.
-
-O foco desta fase não foi construir a ferramenta final, mas comprovar, com evidência funcional e elétrica, que os subsistemas fundamentais do microcontrolador podiam ser inicializados, configurados e observados diretamente por registradores.
-
-Na prática, este repositório registra a consolidação dessa baseline: uma etapa de domínio arquitetural e físico do RP2040 que serve de fundação para a próxima fase do projeto.
+> Bare-metal RP2040 technical baseline developed without the Pico SDK as the preparatory phase for an RP2040-based SWD firmware acquisition probe ([Project Dolos — SWD Forensic Extractor](https://github.com/StheffannyNAlves/swd-forensic-extractor)).
 
 ---
 
-## O que foi validado
+## Why this repository exists
 
-| Subsistema | Implementação | Evidência |
-| ------------ | -------------- | ----------- |
-| Cadeia de boot | `BootROM → boot2 → Reset_Handler → main()` | Execução confirmada |
-| Linker script | Organização explícita de FLASH e RAM, VMA/LMA | `readelf`, `objdump` |
-| Runtime (`crt0`) | Pilha, cópia de `.data`, limpeza de `.bss` em Assembly | Inspeção de memória |
-| Clock tree | XOSC 12 MHz, seleção manual de `clk_ref` e `clk_sys` | Operação da UART |
-| GPIO via SIO | Registradores atômicos `GPIO_OUT_SET`/`CLR` | Sinal observado |
-| UART bare-metal | `FUNCSEL`, `IBRD`/`FBRD`, FIFOs TX/RX | Terminal + analisador lógico |
-| PADS | Pull-up, Schmitt trigger, correção de linha flutuante | Captura lógica |
+This repository documents Phase 0 of a larger project: building a Raspberry Pi Pico-based probe to communicate with another RP2040 over SWD, control its execution, and acquire its flash firmware in a controlled and documented manner.
+
+Before implementing that probe, it was necessary to validate the underlying technical foundation. That meant operating the RP2040 strictly bare-metal—with no intermediate libraries and explicit control over boot, memory layout, runtime, clocks, GPIO, and UART.
+
+The goal of this phase was not to build the final tool, but to prove—with functional and electrical evidence—that the microcontroller's core subsystems could be initialized, configured, and observed directly through memory-mapped registers.
+
+In practice, this repository records the consolidation of that baseline: an architectural and hardware-level validation of the RP2040 that serves as the foundation for the next phase of the project.
 
 ---
 
-## Arquitetura validada
+## What was validated
 
-### Fluxo de boot
+| Subsystem | Implementation | Evidence |
+| --- | --- | --- |
+| Boot chain | `BootROM → boot2 → Reset_Handler → main()` | Execution confirmed |
+| Linker script | Explicit FLASH and RAM layout, VMA/LMA separation | `readelf`, `objdump` |
+| Runtime (`crt0`) | Stack setup, `.data` copy, `.bss` zero-init in Assembly | Memory inspection |
+| Clock tree | 12 MHz XOSC, manual `clk_ref` and `clk_sys` selection | UART operation |
+| GPIO via SIO | Atomic `GPIO_OUT_SET`/`CLR` registers | Observed signal |
+| Bare-metal UART | `FUNCSEL`, `IBRD`/`FBRD`, TX/RX FIFOs | Serial terminal + logic analyzer |
+| PADS | Pull-up, Schmitt trigger, floating line mitigation | Logic capture |
+
+---
+
+## Validated architecture
+
+### Boot flow
 
 ```text
-BootROM (ROM interna)
-  └→ boot2 (256 bytes em 0x10000000 — segundo estágio)
-       └→ Reset_Handler (crt0 em Assembly)
-            ├── configura stack pointer
-            ├── copia .data de FLASH para RAM
-            ├── zera .bss
+BootROM (internal ROM)
+  └→ boot2 (256 bytes at 0x10000000 — second stage)
+       └→ Reset_Handler (Assembly crt0)
+            ├── initializes stack pointer
+            ├── copies .data from FLASH to RAM
+            ├── zero-initializes .bss
             └→ main()
 ```
 
-### Modelo de memória
+### Memory model
 
 ```text
 FLASH (0x10000000)
-├── 0x10000000  .boot2       (256 bytes — injetado via .incbin)
-└── 0x10000100  .text        (código — executado em FLASH)
-                .rodata      (constantes)
-                .data (LMA)  (dados mutáveis — armazenados em FLASH)
+├── 0x10000000  .boot2       (256 bytes — injected via .incbin)
+└── 0x10000100  .text        (code — executed in place from FLASH)
+                .rodata      (constants)
+                .data (LMA)  (mutable data — stored in FLASH)
 
 RAM (0x20000000)
-├── .data (VMA)   (copiado de FLASH pelo crt0)
-├── .bss          (zerado pelo crt0)
-└── stack         (cresce para baixo)
+├── .data (VMA)   (copied from FLASH by crt0)
+├── .bss          (zeroed by crt0)
+└── stack         (grows downward)
 ```
 
-A distinção entre **VMA** (endereço de execução) e **LMA** (endereço de armazenamento na imagem) foi validada inspecionando o ELF gerado com `readelf -S` e confirmando que o `crt0` copiava corretamente o segmento `.data` antes de chamar `main()`.
+The separation between **VMA** (execution address) and **LMA** (load/storage address in the image) was verified by inspecting the ELF sections with `readelf -S` and confirming that `crt0` properly copied `.data` to RAM before calling `main()`.
 
 ### Clock tree
 
 ```text
-XOSC (12 MHz cristal externo)
-  └→ clk_ref  (configurado manualmente via CLKSRC)
-       └→ clk_sys (roteado para os periféricos)
+XOSC (12 MHz external crystal)
+  └→ clk_ref  (manually selected via CLKSRC)
+       └→ clk_sys (routed to peripherals)
 ```
 
-A estabilização do XOSC foi aguardada por polling do bit `STABLE` antes de prosseguir, sem isso, a UART operaria com clock incorreto e produziria dados corrompidos.
+XOSC stabilization is explicitly polled via the `STABLE` status bit before proceeding; without this wait, the UART would run on an inaccurate clock and produce corrupted frames.
 
 ---
 
-## Estrutura do projeto
+## Project structure
 
 ```text
-uart-baremetal-rp2040/
+Uart-baremetal-rp2040/
 ├── src/
-│   ├── start.s          ← Reset_Handler: crt0 mínimo em Assembly
-│   ├── main.c           ← aplicação: clock tree, GPIO, UART
-│   └── boot2_final.S    ← segundo estágio de boot (injetado via .incbin)
+│   ├── start.s          ← Reset_Handler: minimal crt0 in Assembly
+│   ├── main.c           ← application: clock tree, GPIO, UART
+│   └── boot2_final.S    ← second-stage boot (injected via .incbin)
 ├── linker/
-│   └── memmap.ld        ← script de link: seções, símbolos, VMA/LMA
+│   └── memmap.ld        ← linker script: sections, symbols, VMA/LMA
 ├── tools/
-│   ├── boot2.bin        ← binário do boot2 pré-compilado
-│   └── uf2conv.py       ← conversão BIN → UF2
+│   ├── boot2.bin        ← precompiled boot2 binary
+│   └── uf2conv.py       ← BIN → UF2 converter
 ├── docs/
-│   ├── uart-echo.gif    ← evidência 1: comunicação serial reativa
-│   ├── uart-waveform.png ← evidência 2: captura lógica TX/RX
-│   └── testecomloopback.png ← evidência 3: loopback físico
-└── .github/workflows/   ← pipeline de build automático
+│   ├── uart-echo.gif    ← evidence 1: interactive serial communication
+│   ├── uart-waveform.png ← evidence 2: TX/RX logic analyzer capture
+│   └── testecomloopback.png ← evidence 3: physical loopback test
+└── .github/workflows/   ← automated build CI pipeline
 ```
 
 ---
 
-## Como compilar
+## Building from source
 
-### Requisitos
+### Requirements
 
-| Ferramenta | Versão testada |
+| Tool | Tested version |
 | --- | --- |
 | `arm-none-eabi-gcc` | 13.2 |
 | `cmake` | ≥ 3.13 |
-| `ninja` | qualquer |
+| `ninja` | any |
 | `python3` | ≥ 3.8 |
 
 ### Build
 
 ```bash
-git clone https://github.com/StheffannyNAlves/uart-baremetal-rp2040.git
-cd uart-baremetal-rp2040
+git clone https://github.com/StheffannyNAlves/Uart-baremetal-rp2040.git
+cd Uart-baremetal-rp2040
 
 cmake -S . -B build -G Ninja
 cmake --build build --verbose
 ```
 
-### Artefatos gerados
+### Generated artifacts
 
 ```text
 build/
-├── firmware.elf   ← inspecionar com readelf / objdump
-├── firmware.bin   ← imagem binária bruta
-└── firmware.uf2   ← para arrastar para o Pico em modo BOOTSEL
+├── firmware.elf   ← inspect with readelf / objdump
+├── firmware.bin   ← raw binary image
+└── firmware.uf2   ← drag-and-drop image for Pico BOOTSEL mode
 ```
 
-### Conversão para UF2
+### Converting to UF2
 
 ```bash
 python3 tools/uf2conv.py -c build/firmware.bin -b 0x10000000 -f 0xe48bff56 -o build/firmware.uf2
 ```
 
-### Teste serial
+### Serial testing
 
 ```bash
 # Linux
 picocom -b 115200 /dev/ttyUSB0
 
-# Verificar porta disponível
+# List available serial ports
 ls /dev/ttyUSB* /dev/ttyACM*
 ```
 
 ---
 
-## Metodologia de validação
+## Validation methodology
 
-A validação foi conduzida de forma incremental, isolando um subsistema por vez antes de integrá-lo ao restante.
+Validation was carried out incrementally, isolating each subsystem before integrating it with the next.
 
-### Estratégia
+### Strategy
 
 ```text
-1. Inspeção estática do ELF (readelf, objdump)
-     └→ confirmar seções, endereços, símbolos
-2. Validação do layout de memória
-     └→ VMA/LMA coerentes com o linker script
-3. Teste de transmissão UART (TX → terminal)
-     └→ confirmar baudrate e ausência de corrupção
-4. Teste de recepção UART (RX sem loopback)
-     └→ confirmar linha estável em repouso após ajuste de PADS
-5. Teste com loopback físico (TX → RX)
-     └→ isolar FIFOs e confirmar integridade temporal
-6. Captura com analisador lógico
-     └→ validar start bit, dados, stop bit e timing
+1. Static ELF inspection (readelf, objdump)
+     └→ verify sections, addresses, and symbols
+2. Memory layout validation
+     └→ verify VMA/LMA alignment with the linker script
+3. UART TX test (TX → terminal)
+     └→ verify baud rate and frame integrity
+4. UART RX test (RX without loopback)
+     └→ verify clean idle-high line after PADS configuration
+5. Physical loopback test (TX → RX)
+     └→ isolate FIFOs and verify timing integrity
+6. Logic analyzer capture
+     └→ verify start bit, data bits, stop bit, and bit timing
 ```
 
 ---
 
-## Evidências experimentais
+## Experimental evidence
 
-### Evidência 1 — Comunicação serial reativa
+### Evidence 1 — Interactive serial communication
 
-O RP2040 executando firmware bare-metal em modo eco, conectado a um terminal externo via `picocom`. A string `UART` aparece no terminal, confirmando que o chip inicializou corretamente, configurou a UART e está transmitindo via acesso direto às FIFOs.
+The RP2040 running bare-metal firmware in echo mode, connected to an external terminal via `picocom`. The string `UART` appears on the terminal, confirming that the chip booted cleanly, configured the UART peripheral, and transmitted data through direct FIFO register access.
 
-**Configuração:** `115200 8N1`, sem controle de fluxo, sem loopback físico.
+**Configuration:** `115200 8N1`, no flow control, no physical loopback.
 
-![Validação da comunicação serial reativa](./docs/uart-echo.gif)
-
----
-
-### Evidência 2 — Integridade de sinal em nível de fio
-
-Captura direta de TX e RX com analisador lógico Hantek 6022BL (DSView), sem loopback físico e sem driver externo na linha RX. O decoder UART do DSView decodifica os bytes transmitidos e confirma:
-
-- presença de start bit, 8 bits de dados e stop bit coerentes com `8N1`
-- TX operando no baudrate esperado
-- RX estabilizada em nível alto após configuração de pull-up e Schmitt trigger nos PADS
-
-> **Nota:** a linha RX flutuava antes do ajuste dos PADS, causando recepção de lixo. A correção exigiu habilitar pull-up interno e Schmitt trigger via registradores `PADS_BANK0`, acesso direto, sem SDK.
-
-![Captura lógica das linhas TX e RX](./docs/uart-waveform.png)
+![Interactive serial communication validation](./docs/uart-echo.gif)
 
 ---
 
-### Evidência 3 — Validação de FIFOs por loopback físico
+### Evidence 2 — Wire-level signal integrity
 
-TX conectado diretamente a RX. O RP2040 transmitia a string `"Sthe\r\n"` e validava a recepção local byte a byte. A captura confirma:
+Direct TX and RX capture with a Hantek 6022BL logic analyzer (DSView), without physical loopback and without an external driver on the RX line. The DSView UART protocol decoder decodes the transmitted bytes and confirms:
 
-- espelhamento consistente entre TX e RX com delay mínimo
-- operação simultânea das FIFOs sem perda
-- integridade temporal compatível com `115200 8N1`
-- os bytes decodificados pelo DSView em TX e RX são idênticos e correspondem à string transmitida
+- start bit, 8 data bits, and stop bit consistent with `8N1`
+- TX operating at the expected baud rate
+- RX stabilized at logic high after enabling pull-up and Schmitt trigger in the PADS registers
 
-![UART com loopback físico](./docs/testecomloopback.png)
+> **Note:** the RX line floated before PADS configuration, causing garbage bytes to be received. Fixing this required enabling the internal pull-up and Schmitt trigger directly through `PADS_BANK0` registers, with no SDK.
+
+![Logic analyzer capture of TX and RX lines](./docs/uart-waveform.png)
 
 ---
 
-## Limitações identificadas
+### Evidence 3 — FIFO validation via physical loopback
 
-### Gargalo de throughput da UART
+TX wired directly to RX. The RP2040 transmitted `"Sthe\r\n"` and verified local reception byte by byte. The capture confirms:
 
-O protocolo `8N1` consome 10 bits físicos por byte útil. A `115200 bps`:
+- consistent mirroring between TX and RX with minimal delay
+- simultaneous TX and RX FIFO operation without dropped bytes
+- bit timing consistent with `115200 8N1`
+- identical decoded bytes on TX and RX matching the transmitted string
+
+![UART physical loopback capture](./docs/testecomloopback.png)
+
+---
+
+## Identified limitations
+
+### UART throughput bottleneck
+
+An `8N1` frame uses 10 physical bits per payload byte. At `115200 bps`:
 
 ```text
-throughput efetivo = 115200 / 10 = 11.520 bytes/s = ~11,25 KB/s
-tempo para 2 MB   = 2.097.152 / 11.520 ≈ 182 segundos (~3 minutos)
+effective throughput = 115200 / 10 = 11,520 bytes/s ≈ 11.25 KB/s
+time for 2 MB        = 2,097,152 / 11,520 ≈ 182 seconds (~3 minutes)
 ```
 
-Isso é **3× acima da meta de 60 segundos** para o dump forense. Além disso:
+This is **3× slower than the 60-second target** for forensic flash acquisition. In addition:
 
-- UART é mais sensível a ruído em cabos longos
-- não há controle de fluxo nativo adequado para volumes grandes
-- latência de handshake manual por software aumenta o overhead
+- UART is more susceptible to noise over longer cables
+- there is no suitable native flow control for high-volume transfers
+- software-managed handshaking adds latency overhead
 
-### Conclusão
+### Conclusion
 
-A UART foi adequada como canal de diagnóstico e validação. Para o objetivo forense final, 2 MB em menos de 60 segundos, é inadequada como canal principal de transporte.
-
----
-
-## O que esta fase ensinou e como isso mudou o projeto
-
-Cada decisão da arquitetura híbrida do projeto principal tem origem direta nesta fase.
-
-**Registradores atômicos do SIO**: validados aqui com GPIO e UART. A mesma lógica se aplica ao SWD no projeto principal: `GPIO_OUT_SET`/`CLR` em vez de `gpio_put()` porque leitura-modificação-escrita é insegura em contexto com interrupções.
-
-**Separação SDK/bare-metal**: o SDK foi deliberadamente excluído aqui para entender o que ele faz por baixo. Com esse entendimento, a decisão no projeto principal ficou clara: SDK para transporte USB (sem requisito de timing preciso), bare-metal para os pinos SWD (timing crítico em microssegundos).
-
-**UART como diagnóstico, USB como transporte**: o gargalo calculado acima é a justificativa quantitativa para usar TinyUSB CDC no projeto principal. Não foi uma escolha arbitrária.
+UART worked well as a diagnostic and validation channel, but it is unsuitable as the primary transport for the final forensic acquisition goal (2 MB in under 60 seconds).
 
 ---
 
-## Relação com o projeto principal
+## Lessons learned and architectural impact
 
-Este repositório é a **Fase 0** de uma sequência de dois projetos:
+Every decision in the main project's hybrid architecture stems directly from this phase.
+
+**Atomic SIO registers:** validated here with GPIO and UART. The same principle applies to SWD in the main project—using `GPIO_OUT_SET`/`CLR` rather than `gpio_put()` because read-modify-write sequences are unsafe in interrupt-driven contexts.
+
+**SDK vs. bare-metal boundary:** the Pico SDK was deliberately excluded here to understand what happens underneath. With that clarity, the split in the main project became straightforward: SDK for USB transport (non-real-time), bare-metal register access for SWD pins (microsecond-sensitive timing).
+
+**UART for diagnostics, USB for transport:** the throughput calculation above provides the quantitative justification for adopting TinyUSB CDC in the main project rather than making an arbitrary choice.
+
+---
+
+## Relationship with the main project
+
+This repository is **Phase 0** of a two-project sequence:
 
 ```text
-uart-baremetal-rp2040 (este repositório)
- ↳ Objetivo: Mapear o hardware do RP2040 e validar na prática o domínio sobre a manipulação direta de registradores (SIO) sem abstrações.
- ↳ Resultado: Base técnica consolidada (operações atômicas e timing) para viabilizar o projeto forense.
+Uart-baremetal-rp2040 (this repository — completed)
+ ↳ Goal: Map RP2040 hardware internals and validate direct register manipulation (SIO) without SDK abstractions.
+ ↳ Outcome: Consolidated technical baseline (atomic I/O and timing control) enabling the forensic probe project.
 
-swd-forensic-extractor (Projeto Dolos - Sonda Forense Bare-Metal)
- ↳ Objetivo: Aquisição de firmware via SWD com rastreabilidade de dados, rejeitando o uso de bibliotecas genéricas de debug para manter controle absoluto sobre a extração.
- ↳ Arquitetura Crítica: Implementação manual da camada física SWD (bit-banging), política de erros centralizada em LUT estática (O(1), sem heap) e FSM espelhada no host.
- ↳ Rastreabilidade e Validação: Operação restrita a modo Safe-Read. Validação criptográfica com hashes SHA256 incrementais por bloco (64 KB) e geração de log estruturado para replay de sessão e cadeia de custódia.
- ↳ Resultado: Uma ferramenta de extração auditável e determinística, construída sobre o domínio de timing e hardware validado na Fase 0.
-  └→ Construído sobre o que foi aprendido aqui
+swd-forensic-extractor (Project Dolos — Bare-Metal Forensic Probe, in development)
+ ↳ Goal: Acquire firmware over SWD with verifiable data traceability, without relying on generic debug libraries.
+ ↳ Planned architecture: Manual SWD physical layer (ARM Assembly bit-banging), static O(1) error-policy LUT (no heap), and host-mirrored FSM.
+ ↳ Planned traceability & validation: Safe-Read policy, incremental per-block (64 KB) SHA-256 hashing, and structured session logging.
+ ↳ Target outcome: An auditable, controlled firmware extraction probe built on the Phase 0 baseline.
 ```
 
-→ **[Ver projeto principal: Projeto Dolos](https://github.com/StheffannyNAlves/swd-forensic-extractor)**
+→ **[View main project: Project Dolos](https://github.com/StheffannyNAlves/swd-forensic-extractor)**
 
 ---
 
-## Referências
+## References
 
 - [RP2040 Datasheet](https://datasheets.raspberrypi.com/rp2040/rp2040-datasheet.pdf) — §2.3.1 (SIO), §2.15 (Clocks), §4.2 (UART), §4.7 (Watchdog)
-- [ARMv6-M Architecture Reference Manual](https://developer.arm.com/documentation/ddi0419/latest) — vetor de reset, modelo de memória
-- [GNU LD Manual](https://sourceware.org/binutils/docs/ld/) — linker scripts, VMA/LMA, seções
+- [ARMv6-M Architecture Reference Manual](https://developer.arm.com/documentation/ddi0419/latest) — reset vector, memory model
+- [GNU LD Manual](https://sourceware.org/binutils/docs/ld/) — linker scripts, VMA/LMA, sections
 
 ---
 
-*Desenvolvido por [Stheffanny N. Alves](https://github.com/StheffannyNAlves)*
+*Developed by [Stheffanny N. Alves](https://github.com/StheffannyNAlves)*
